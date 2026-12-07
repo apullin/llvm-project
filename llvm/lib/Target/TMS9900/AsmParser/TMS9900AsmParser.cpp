@@ -380,9 +380,10 @@ public:
     MCAsmParserExtension::Initialize(Parser);
     MRI = getContext().getRegisterInfo();
     setAvailableFeatures(ComputeAvailableFeatures(STI.getFeatureBits()));
-    Parser.getLexer().setLexMasmStrings(true);
-    if (isXas99Dialect())
+    if (isXas99Dialect()) {
+      Parser.getLexer().setLexMasmStrings(true);
       Parser.getLexer().setLexHLASMIntegers(true);
+    }
   }
 };
 

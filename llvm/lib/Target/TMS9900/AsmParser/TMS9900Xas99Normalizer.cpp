@@ -68,6 +68,12 @@ static std::string rewriteZeroXHexOutsideQuotes(StringRef S) {
       ++I;
       continue;
     }
+    if (InDQ && C == '\\' && I + 1 < S.size()) {
+      Out.push_back(C);
+      Out.push_back(S[I + 1]);
+      I += 2;
+      continue;
+    }
     if (C == '"' && !InSQ) {
       InDQ = !InDQ;
       Out.push_back(C);
@@ -94,13 +100,20 @@ static std::string rewriteZeroXHexOutsideQuotes(StringRef S) {
 }
 
 // Strip ';' or xas99 trailing comment (tab or >=2 spaces after operand field),
-// respecting single- and double-quoted strings.
-static std::pair<StringRef, StringRef> splitOperandsAndComment(StringRef Rest) {
+// respecting single- and double-quoted strings (including backslash escapes).
+static std::pair<StringRef, StringRef>
+splitOperandsAndComment(StringRef Rest, bool AllowSpaceComment = true) {
   bool InSQ = false, InDQ = false;
   bool SeenNonSpace = false;
   unsigned SpaceRun = 0;
   for (size_t I = 0; I < Rest.size(); ++I) {
     char C = Rest[I];
+    if (InDQ && C == '\\' && I + 1 < Rest.size()) {
+      ++I;
+      SeenNonSpace = true;
+      SpaceRun = 0;
+      continue;
+    }
     if (C == '\'' && !InDQ) {
       if (InSQ && I + 1 < Rest.size() && Rest[I + 1] == '\'') {
         ++I;
@@ -121,17 +134,17 @@ static std::pair<StringRef, StringRef> splitOperandsAndComment(StringRef Rest) {
       continue;
     if (C == ';')
       return {Rest.slice(0, I).rtrim(" \t"), Rest.substr(I)};
-    if (C == '\t') {
+    if (AllowSpaceComment && C == '\t') {
       if (SeenNonSpace)
         return {Rest.slice(0, I).rtrim(" \t"), Rest.substr(I)};
-    } else if (C == ' ') {
+    } else if (AllowSpaceComment && C == ' ') {
       if (SeenNonSpace) {
         ++SpaceRun;
         if (SpaceRun >= 2)
           return {Rest.slice(0, I - SpaceRun + 1).rtrim(" \t"),
                   Rest.substr(I - SpaceRun + 1)};
       }
-    } else {
+    } else if (C != ' ' && C != '\t') {
       SeenNonSpace = true;
       SpaceRun = 0;
     }
@@ -149,6 +162,10 @@ static void splitCommaOperands(StringRef Ops, SmallVectorImpl<StringRef> &Out) {
   size_t Start = 0;
   for (size_t I = 0; I < Ops.size(); ++I) {
     char C = Ops[I];
+    if (InDQ && C == '\\' && I + 1 < Ops.size()) {
+      ++I;
+      continue;
+    }
     if (C == '\'' && !InDQ) {
       if (InSQ && I + 1 < Ops.size() && Ops[I + 1] == '\'') {
         ++I;
@@ -893,7 +910,7 @@ void llvm::normalizeXas99SourceBuffer(MCAsmParser &Parser) {
       else
         OpsStr = splitOperandsAndComment(AfterOp).first;
     } else {
-      OpsStr = splitOperandsAndComment(AfterOp).first;
+      OpsStr = splitOperandsAndComment(AfterOp, !Op.starts_with(".")).first;
     }
 
     // Handle END: flush auto-constants BEFORE END, and ignore lines after END!
